@@ -18,6 +18,7 @@ AppUpdatesURL={#MyAppURL}
 DefaultDirName={commonappdata}\obs-studio\plugins
 DisableDirPage=yes
 DefaultGroupName={#MyAppName}
+; Local default only: CI overrides the name with iscc /F (see Package-Windows.ps1)
 OutputBaseFilename={#MyAppName}-@CMAKE_PROJECT_VERSION@-Windows-Installer
 Compression=lzma
 SolidCompression=yes

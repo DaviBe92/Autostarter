@@ -6,7 +6,7 @@
  */
 namespace Constants {
     // Version information
-    inline const std::string VERSION = "2.2 Beta";
+    inline const std::string VERSION = PLUGIN_VERSION_LABEL; // from buildspec.json via CMake
     inline const std::string AUTHOR = "Davi Be";
     inline const std::string VERSION_STRING = "Version " + VERSION + " by " + AUTHOR;
 

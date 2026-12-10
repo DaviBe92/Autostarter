@@ -1,7 +1,7 @@
 {
     "display_name": "Auto Starter",
     "id": "c907d714-746a-4210-a47a-653c9eeaf758",
-    "version": "@PLUGIN_VERSION_LABEL@",
+    "version": "@CMAKE_PROJECT_VERSION@",
     "authors": ["@PLUGIN_AUTHOR@"],
     "name": "@CMAKE_PROJECT_NAME@",
     "description": "Automatically launches and quits programs alongside OBS Studio",
