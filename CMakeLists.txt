@@ -19,6 +19,7 @@ include(helpers)
 
 add_library(${CMAKE_PROJECT_NAME} MODULE)
 target_compile_features(${CMAKE_PROJECT_NAME} PRIVATE cxx_std_20)
+target_compile_definitions(${CMAKE_PROJECT_NAME} PRIVATE PLUGIN_VERSION_LABEL="${PLUGIN_VERSION_LABEL}")
 target_link_libraries(${CMAKE_PROJECT_NAME} PRIVATE shell32 ole32 uuid)
 
 find_package(libobs REQUIRED)
