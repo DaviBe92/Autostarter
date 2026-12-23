@@ -357,8 +357,7 @@ SettingsWidget::SettingsWidget(QWidget *parent) : QWidget(parent)
 		loadoutCombo->addItem(QString::fromStdString(loadout.name));
 	}
 
-	connect(loadoutCombo,
-		QOverload<int>::of(&QComboBox::currentIndexChanged), this,
+	connect(loadoutCombo, &QComboBox::currentIndexChanged, this,
 		&SettingsWidget::UpdateProgramList);
 	connect(addLoadoutButton, &QPushButton::clicked, this,
 		&SettingsWidget::onAddLoadoutClicked);
