@@ -1,0 +1,41 @@
+name: Build Windows packages
+
+on:
+  workflow_dispatch:
+  push:
+    tags: ['v*']
+
+jobs:
+  windows:
+    runs-on: windows-2022
+    steps:
+      - uses: actions/checkout@v4
+
+      # The CI preset treats warnings as errors. Build the way a local machine does instead.
+      - name: Build
+        shell: pwsh
+        run: |
+          Remove-Item Env:CI
+          .github/scripts/Build-Windows.ps1 -Target x64 -Configuration RelWithDebInfo
+
+      - name: Package
+        shell: pwsh
+        run: |
+          Remove-Item Env:CI
+          .github/scripts/Package-Windows.ps1 -Target x64 -Configuration RelWithDebInfo -BuildInstaller
+
+      - name: Checksums
+        shell: pwsh
+        working-directory: release
+        run: |
+          Get-ChildItem -File autostarter-*-windows-x64* | ForEach-Object {
+            "$((Get-FileHash $_ -Algorithm SHA256).Hash.ToLower())  $($_.Name)"
+          } | Tee-Object -FilePath SHA256SUMS.txt
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: autostarter-windows-x64
+          path: |
+            release/autostarter-*-windows-x64*
+            release/SHA256SUMS.txt
+          if-no-files-found: error

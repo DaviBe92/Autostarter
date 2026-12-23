@@ -37,6 +37,8 @@ function(set_target_properties_plugin target)
     DESTINATION obs-plugins/64bit
     OPTIONAL)
 
+  install(TARGETS ${target} LIBRARY DESTINATION ${target} COMPONENT OBS33 EXCLUDE_FROM_ALL)
+
   if(OBS_BUILD_DIR)
     add_custom_command(
       TARGET ${target}
@@ -67,12 +69,25 @@ function(set_target_properties_plugin target)
   check_uuid(${_windowsAppUUID} valid_uuid)
   if(NOT valid_uuid)
     message(FATAL_ERROR "Specified Windows package UUID is not a valid UUID value: ${_windowsAppUUID}")
+  elseif(_windowsAppUUID STREQUAL "00000000-0000-0000-0000-000000000000")
+    # The installer uses this as its Inno Setup AppId. The template placeholder is shared by every plugin
+    # that left it unchanged, which makes their installers overwrite each other's uninstall entries.
+    message(FATAL_ERROR "uuids.windowsApp in buildspec.json is still the placeholder value. Set it to a unique UUID.")
   else()
     set(UUID_APP ${_windowsAppUUID})
   endif()
 
   configure_file(cmake/windows/resources/installer-Windows.iss.in
                  "${CMAKE_CURRENT_BINARY_DIR}/installer-Windows.generated.iss")
+
+  # OBS 30 and later show the name and version in the Plug-in Manager from data/manifest.json next to the plugin
+  configure_file(cmake/windows/resources/manifest.json.in "${CMAKE_CURRENT_BINARY_DIR}/manifest.json" @ONLY)
+  install(FILES "${CMAKE_CURRENT_BINARY_DIR}/manifest.json" DESTINATION data/obs-plugins/${target})
+  install(
+    FILES "${CMAKE_CURRENT_BINARY_DIR}/manifest.json"
+    DESTINATION ${target}/data
+    COMPONENT OBS33
+    EXCLUDE_FROM_ALL)
 
   configure_file(cmake/windows/resources/resource.rc.in "${CMAKE_CURRENT_BINARY_DIR}/${CMAKE_PROJECT_NAME}.rc")
   target_sources(${CMAKE_PROJECT_NAME} PRIVATE "${CMAKE_CURRENT_BINARY_DIR}/${CMAKE_PROJECT_NAME}.rc")

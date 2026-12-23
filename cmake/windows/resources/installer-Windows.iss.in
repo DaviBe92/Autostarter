@@ -14,7 +14,9 @@ AppPublisher={#MyAppPublisher}
 AppPublisherURL={#MyAppURL}
 AppSupportURL={#MyAppURL}
 AppUpdatesURL={#MyAppURL}
-DefaultDirName={code:GetDirName}
+; OBS 33+ plugin location; Program Files\obs-plugins stops loading in OBS 34
+DefaultDirName={commonappdata}\obs-studio\plugins
+DisableDirPage=yes
 DefaultGroupName={#MyAppName}
 OutputBaseFilename={#MyAppName}-{#MyAppVersion}-Windows-Installer
 Compression=lzma
@@ -28,6 +30,11 @@ Name: "english"; MessagesFile: "compiler:Default.isl"
 Source: "..\release\Package\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
 Source: "..\LICENSE"; Flags: dontcopy
 ; NOTE: Don't use "Flags: ignoreversion" on any shared system files
+
+[InstallDelete]
+; Remove the legacy copy so OBS doesn't load a duplicate "Legacy" plugin
+Type: files; Name: "{code:GetObsDir}\obs-plugins\64bit\{#MyAppName}.dll"
+Type: files; Name: "{code:GetObsDir}\obs-plugins\64bit\{#MyAppName}.pdb"
 
 [Icons]
 Name: "{group}\{cm:ProgramOnTheWeb,{#MyAppName}}"; Filename: "{#MyAppURL}"
@@ -50,15 +57,36 @@ end;
 
 // credit where it's due :
 // following function come from https://github.com/Xaymar/obs-studio_amf-encoder-plugin/blob/master/%23Resources/Installer.in.iss#L45
-function GetDirName(Value: string): string;
+function GetObsDir(Value: string): string;
 var
   InstallPath: string;
 begin
   // initialize default path, which will be returned when the following registry
-  // key queries fail due to missing keys or for some different reason
-  Result := '{autopf}\obs-studio';
-  // query the first registry value; if this succeeds, return the obtained value
-  if RegQueryStringValue(HKLM32, 'SOFTWARE\OBS Studio', '', InstallPath) then
+  // key queries fail due to missing keys or for some different reason.
+  // This installer runs in 32-bit mode, where {autopf} is "Program Files (x86)",
+  // so use the 64-bit Program Files folder that OBS installs to.
+  Result := GetEnv('ProgramW6432');
+  if Result = '' then
+    Result := ExpandConstant('{autopf}');
+  Result := Result + '\obs-studio';
+  // OBS records its install folder in the registry; check the 64-bit view first, then the 32-bit view
+  if IsWin64 and RegQueryStringValue(HKLM64, 'SOFTWARE\OBS Studio', '', InstallPath) then
     Result := InstallPath
+  else if RegQueryStringValue(HKLM32, 'SOFTWARE\OBS Studio', '', InstallPath) then
+    Result := InstallPath;
+end;
+
+// Older OBS versions don't look in the folder this installer uses, and would lose their working copy
+function InitializeSetup(): Boolean;
+var
+  VersionMS, VersionLS: Cardinal;
+begin
+  Result := True;
+  if GetVersionNumbers(GetObsDir('') + '\bin\64bit\obs64.exe', VersionMS, VersionLS) and ((VersionMS shr 16) < 33) then
+  begin
+    SuppressibleMsgBox('This installer needs OBS Studio 33 or later. For OBS Studio 30 to 32, use the Windows ZIP without "-obs33" in its name.',
+      mbCriticalError, MB_OK, IDOK);
+    Result := False;
+  end;
 end;
 

@@ -1,0 +1,16 @@
+{
+    "display_name": "Auto Starter",
+    "id": "c907d714-746a-4210-a47a-653c9eeaf758",
+    "version": "@CMAKE_PROJECT_VERSION@",
+    "authors": ["@PLUGIN_AUTHOR@"],
+    "name": "@CMAKE_PROJECT_NAME@",
+    "description": "Automatically launches and quits programs alongside OBS Studio",
+    "long_description": "Launches your apps when OBS Studio starts, in a set order with optional delays, launch arguments and minimized windows, and closes them again when OBS exits. Supports multiple loadouts, Start Menu apps and Microsoft Store apps.",
+    "urls": {
+        "repository": "@PLUGIN_WEBSITE@",
+        "website": "@PLUGIN_WEBSITE@",
+        "support": "https://obsproject.com/forum/threads/autostarter.183827/"
+    },
+    "has_banner": false,
+    "has_icon": false
+}
