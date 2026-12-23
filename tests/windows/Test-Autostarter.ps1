@@ -87,8 +87,14 @@ try {
         $PluginDir = Join-Path $env:ProgramData 'obs-studio\plugins\autostarter'
         $null = New-Item -ItemType Directory -Force -Path $PluginDir
         Copy-Item $DllPath $PluginDir -Force
-        $pdb = [IO.Path]::ChangeExtension($DllPath, '.pdb')
-        if (Test-Path $pdb) { Copy-Item $pdb $PluginDir -Force }
+        # The manifest gives the name and version in the Plug-in Manager. Each release ZIP keeps it in a different place.
+        $DllDir = Split-Path $DllPath
+        $manifest = "$DllDir\data\manifest.json", "$DllDir\..\..\data\obs-plugins\autostarter\manifest.json" |
+            Where-Object { Test-Path $_ } | Select-Object -First 1
+        if ($manifest) {
+            $null = New-Item -ItemType Directory -Force -Path "$PluginDir\data"
+            Copy-Item $manifest "$PluginDir\data" -Force
+        }
 
         $LegacyBackup = Join-Path $Work 'legacy-plugin-backup'
         foreach ($legacy in 'autostarter.dll', 'autostarter.pdb') {

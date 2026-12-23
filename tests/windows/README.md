@@ -10,7 +10,7 @@ ctest --test-dir build_x64 -C RelWithDebInfo --output-on-failure
 
 ## Automated end-to-end test
 
-`Test-Autostarter.ps1` installs the built plugin into OBS Studio, starts OBS with a temporary test loadout, closes OBS, and checks the results. Your own Autostarter settings are backed up first and restored afterwards.
+`Test-Autostarter.ps1` installs the built plugin into OBS Studio, starts OBS with a temporary test loadout, closes OBS, and checks the results. Your own Autostarter settings are backed up first and restored afterwards. The plugin stays installed.
 
 Requirements: Windows 10/11 x64, OBS Studio 33 or later, PowerShell 7, and a completed build (`.github\scripts\Build-Windows.ps1`). The test compiles its helper app with the .NET Framework `csc.exe` that ships with Windows.
 
