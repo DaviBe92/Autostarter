@@ -61,6 +61,9 @@ $ConfigFile = Join-Path $ConfigDir 'config.json'
 $ConfigBackup = Join-Path $Work 'config.backup.json'
 $obs = $null
 
+# Back up before anything can fail: the cleanup below removes a config that has no backup.
+if (Test-Path $ConfigFile) { Copy-Item $ConfigFile $ConfigBackup -Force }
+
 try {
     # --- 1. Package layout -------------------------------------------------
     Add-Type -AssemblyName System.IO.Compression.FileSystem
@@ -124,7 +127,6 @@ try {
     $link.Save()
 
     # --- 4. Test config ----------------------------------------------------
-    if (Test-Path $ConfigFile) { Copy-Item $ConfigFile $ConfigBackup -Force }
     $null = New-Item -ItemType Directory -Force -Path $ConfigDir
     $config = [ordered]@{
         enabled        = $false   # --autostarter must launch even when disabled
