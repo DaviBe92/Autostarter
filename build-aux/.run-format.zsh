@@ -74,25 +74,7 @@ invoke_formatter() {
       local -a format_args=()
       if (( _loglevel > 2 )) format_args+=(--log-level debug)
       ;;
-    swift)
-      local formatter=swift-format
-      if (( ${+commands[swift-format]} )) {
-        local swift_format_version=$(swift-format --version)
-
-        if ! is-at-least 508.0.0 ${swift_format_version}; then
-          log_error "swift-format is not version 508.0.0 or above (found ${swift_format_version})."
-          exit 2
-        fi
-      } else {
-        log_error "No viable swift-format version found (required 508.0.0)"
-        exit 2
-      }
-
-      local -a source_files=(**/*.swift(.N))
-
-      local -a format_args=()
-      ;;
-    *) log_error "Invalid formatter specified: ${1}. Valid options are clang-format, cmake-format, and swift-format."; exit 2 ;;
+    *) log_error "Invalid formatter specified: ${1}. Valid options are clang-format and cmake-format."; exit 2 ;;
   }
 
   local file

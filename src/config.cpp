@@ -3,7 +3,9 @@
 #include <util/platform.h>
 #include <QDir>
 #include <QFile>
-#include <QStandardPaths>
+#include <QFileInfo>
+#include <QSaveFile>
+#include <algorithm>
 
 /**
  * @brief Returns the singleton instance of PluginConfig
@@ -27,114 +29,45 @@ QString PluginConfig::GetConfigPath()
 	QString path = QString::fromUtf8(config_dir);
 	bfree(config_dir);
 
-	QDir().mkpath(path);
-	return path + "config.json";
+	return QDir(path).filePath("config.json");
 }
 
-/**
- * @brief Serializes the configuration to JSON format
- * @return QJsonObject containing all configuration data
- */
-QJsonObject PluginConfig::ToJson() const
-{
-	// Create root JSON object
-	QJsonObject json;
-	json["enabled"] = enabled;
-	json["currentLoadout"] = QString::fromStdString(currentLoadout);
-	json["askToLaunch"] = askToLaunch;
-	json["autoclose"] = autoclose;
-
-	// Serialize loadouts array
-	QJsonArray loadoutsArray;
-	for (const auto &loadout : loadouts) {
-		// Create loadout object
-		QJsonObject loadoutObj;
-		loadoutObj["name"] = QString::fromStdString(loadout.name);
-
-		// Serialize programs in loadout
-		QJsonArray programsArray;
-		for (const auto &program : loadout.programs) {
-			QJsonObject programObj;
-			programObj["path"] =
-				QString::fromStdString(program.path);
-			programObj["executable"] =
-				QString::fromStdString(program.executable);
-			programObj["minimized"] = program.minimized;
-			programsArray.append(programObj);
-		}
-		loadoutObj["programs"] = programsArray;
-
-		loadoutsArray.append(loadoutObj);
-	}
-	json["loadouts"] = loadoutsArray;
-
-	return json;
-}
-
-/**
- * @brief Deserializes configuration from JSON format
- * @param json QJsonObject containing configuration data
- */
-void PluginConfig::FromJson(const QJsonObject &json)
-{
-	// Load basic settings
-	enabled = json["enabled"].toBool(false);
-	currentLoadout = json["currentLoadout"].toString().toStdString();
-	askToLaunch = json["askToLaunch"].toBool(true);
-	autoclose = json["autoclose"].toBool(false);
-
-	// Parse loadouts array
-	loadouts.clear();
-	QJsonArray loadoutsArray = json["loadouts"].toArray();
-	for (const auto &loadoutVal : loadoutsArray) {
-		QJsonObject loadoutObj = loadoutVal.toObject();
-		Loadout loadout;
-		loadout.name = loadoutObj["name"].toString().toStdString();
-
-		QJsonArray programsArray = loadoutObj["programs"].toArray();
-		for (const auto &programVal : programsArray) {
-			QJsonObject programObj = programVal.toObject();
-			Program program;
-			program.path =
-				programObj["path"].toString().toStdString();
-			program.executable = programObj["executable"]
-						     .toString()
-						     .toStdString();
-			program.minimized = programObj["minimized"].toBool(false);
-			loadout.programs.push_back(program);
-		}
-
-		loadouts.push_back(loadout);
-	}
-}
-
-void PluginConfig::Save()
+bool PluginConfig::Save()
 {
 	QString configPath = GetConfigPath();
-	QFile file(configPath);
-	if (!file.open(QIODevice::WriteOnly)) {
-		return;
+	QSaveFile file(configPath);
+	const auto data = QJsonDocument(ToJson()).toJson(QJsonDocument::Indented);
+	if (configPath.isEmpty() || !QDir().mkpath(QFileInfo(configPath).absolutePath()) ||
+	    !file.open(QIODevice::WriteOnly) || file.write(data) != data.size() || !file.commit()) {
+		blog(LOG_WARNING, "[Autostarter] Could not save configuration");
+		return false;
 	}
-
-	QJsonObject json = ToJson();
-	QJsonDocument doc(json);
-	file.write(doc.toJson(QJsonDocument::Indented));
+	return true;
 }
 
 void PluginConfig::Load()
 {
 	QString configPath = GetConfigPath();
 	QFile file(configPath);
-	if (!file.open(QIODevice::ReadOnly)) {
-		// If the file does not exist, create a default loadout
+	if (!configPath.isEmpty() && file.exists()) {
+		const auto doc = file.open(QIODevice::ReadOnly)
+					 ? QJsonDocument::fromJson(file.readAll())
+					 : QJsonDocument();
+		if (doc.isObject())
+			FromJson(doc.object());
+		else {
+			// Saving would overwrite the file with defaults, so keep a copy the user can repair.
+			const QString backup = configPath + ".bad";
+			QFile::remove(backup);
+			const bool kept = QFile::copy(configPath, backup);
+			blog(LOG_WARNING, "[Autostarter] Could not read configuration, %s",
+			     kept ? "kept a copy as config.json.bad" : "and could not make a copy of it");
+		}
+	}
+	if (loadouts.empty())
 		InitDefaultLoadout();
-	}
-
-	QByteArray data = file.readAll();
-	QJsonDocument doc = QJsonDocument::fromJson(data);
-	if (doc.isObject()) {
-		FromJson(doc.object());
-	}
+	if (!GetLoadout(currentLoadout))
+		currentLoadout = loadouts.front().name;
 }
 
 bool PluginConfig::AddLoadout(const std::string &name)
