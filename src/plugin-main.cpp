@@ -75,7 +75,7 @@ void onFrontendEvent(obs_frontend_event event, void *)
 		frontendCallbackRegistered = false;
 		startupContext.reset();
 		launch_widget_destroy();
-		delete settings_instance;
+		SettingsWidget::Shutdown();
 		AutoStarter::QuitPrograms(true);
 	}
 }
@@ -112,7 +112,7 @@ void obs_module_unload()
 	}
 	startupContext.reset();
 	launch_widget_destroy();
-	delete settings_instance;
+	SettingsWidget::Shutdown();
 	AutoStarter::QuitPrograms(true);
 	commandLineLoadout.clear();
 }

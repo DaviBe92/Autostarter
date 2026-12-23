@@ -2,6 +2,7 @@ name: Build Windows packages
 
 on:
   workflow_dispatch:
+  pull_request:
   push:
     tags: ['v*']
 
@@ -17,6 +18,9 @@ jobs:
         run: |
           Remove-Item Env:CI
           .github/scripts/Build-Windows.ps1 -Target x64 -Configuration RelWithDebInfo
+
+      - name: Test
+        run: ctest --test-dir build_x64 -C RelWithDebInfo --output-on-failure --no-tests=error
 
       - name: Package
         shell: pwsh

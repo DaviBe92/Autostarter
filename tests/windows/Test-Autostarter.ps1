@@ -61,6 +61,9 @@ $ConfigFile = Join-Path $ConfigDir 'config.json'
 $ConfigBackup = Join-Path $Work 'config.backup.json'
 $obs = $null
 
+# Back up before anything can fail: the cleanup below removes a config that has no backup.
+if (Test-Path $ConfigFile) { Copy-Item $ConfigFile $ConfigBackup -Force }
+
 try {
     # --- 1. Package layout -------------------------------------------------
     Add-Type -AssemblyName System.IO.Compression.FileSystem
@@ -124,7 +127,6 @@ try {
     $link.Save()
 
     # --- 4. Test config ----------------------------------------------------
-    if (Test-Path $ConfigFile) { Copy-Item $ConfigFile $ConfigBackup -Force }
     $null = New-Item -ItemType Directory -Force -Path $ConfigDir
     $config = [ordered]@{
         enabled        = $false   # --autostarter must launch even when disabled
@@ -141,7 +143,10 @@ try {
                 @{ path = $Apps; executable = 'Marker C.lnk'; arguments = '--user-arg'
                    delaySeconds = 0; autoclose = $true; minimized = $false },
                 @{ path = $Apps; executable = 'marker-d.exe'; arguments = "--name D --out `"$Out`""
-                   delaySeconds = 0; autoclose = $false; minimized = $true }
+                   delaySeconds = 0; autoclose = $false; minimized = $true },
+                # Same program as D with other arguments: must start as well
+                @{ path = $Apps; executable = 'marker-d.exe'; arguments = "--name E --out `"$Out`""
+                   delaySeconds = 0; autoclose = $true; minimized = $false }
             )
         })
     }
@@ -150,7 +155,7 @@ try {
     # --- 5. Run OBS --------------------------------------------------------
     $obs = Start-Process -FilePath $ObsExe -WorkingDirectory (Split-Path $ObsExe) -PassThru `
         -ArgumentList '--autostarter', $LoadoutName, '--disable-shutdown-check'
-    $names = 'A', 'A-child', 'B', 'C', 'D'
+    $names = 'A', 'A-child', 'B', 'C', 'D', 'E'
     $deadline = (Get-Date).AddSeconds($TimeoutSeconds)
     while ((Get-Date) -lt $deadline -and ($names | Where-Object { -not (Test-Path (Join-Path $Out "$_.json")) })) {
         Start-Sleep -Milliseconds 500
@@ -193,7 +198,7 @@ try {
     if (-not $closed) { Stop-Process -Id $obs.Id -Force }
     Start-Sleep -Seconds 3
 
-    foreach ($name in 'A', 'A-child', 'B', 'C') {
+    foreach ($name in 'A', 'A-child', 'B', 'C', 'E') {
         if ($m[$name]) {
             $alive = [bool](Get-Process -Id $m[$name].pid -ErrorAction SilentlyContinue)
             Check "Auto-closed $name on OBS exit" (-not $alive)

@@ -11,6 +11,7 @@
 #include <shlobj.h>
 #include <shobjidl.h>
 #include <tlhelp32.h>
+#include <winternl.h>
 #include <wrl/client.h>
 
 #include <algorithm>
@@ -30,6 +31,7 @@ struct LaunchedProgram {
 	Handle job;
 	std::string name;
 	std::wstring path;
+	std::wstring arguments;
 	bool autoclose;
 };
 
@@ -37,6 +39,9 @@ std::vector<LaunchedProgram> launchedPrograms;
 std::unique_ptr<QObject> launchContext;
 std::unique_ptr<QObject> minimizeContext;
 bool launchPending = false;
+
+// shortcut: closing apps blocks the OBS window for up to this long, make it asynchronous if that becomes a problem.
+constexpr ULONGLONG kCloseTimeoutMs = 5000;
 
 std::wstring NativePath(const QString &path)
 {
@@ -62,8 +67,25 @@ std::vector<PROCESSENTRY32W> SnapshotProcesses()
 	return entries;
 }
 
+// Whether a process was started with these arguments. Assumes it was if Windows won't tell.
+bool HasArguments(HANDLE process, const std::wstring &arguments)
+{
+	const auto query = reinterpret_cast<decltype(&NtQueryInformationProcess)>(
+		GetProcAddress(GetModuleHandleW(L"ntdll.dll"), "NtQueryInformationProcess"));
+	const auto processCommandLineInformation = static_cast<PROCESSINFOCLASS>(60);
+	std::vector<ULONG_PTR> buffer((sizeof(UNICODE_STRING) + 65536) / sizeof(ULONG_PTR));
+	if (!query || !NT_SUCCESS(query(process, processCommandLineInformation, buffer.data(),
+					static_cast<ULONG>(buffer.size() * sizeof(ULONG_PTR)), nullptr)))
+		return true;
+
+	const auto *text = reinterpret_cast<const UNICODE_STRING *>(buffer.data());
+	const auto commandLine = QString::fromWCharArray(text->Buffer, text->Length / sizeof(wchar_t)).trimmed();
+	return commandLine.endsWith(" " + QString::fromStdWString(arguments).trimmed());
+}
+
+// An entry without arguments matches any running copy of the program.
 bool IsProcessRunning(const std::vector<PROCESSENTRY32W> &entries, const std::wstring &path,
-		      const std::wstring &name)
+		      const std::wstring &name, const std::wstring &arguments)
 {
 	for (const auto &entry : entries) {
 		if (CompareStringOrdinal(name.c_str(), -1, entry.szExeFile, -1, TRUE) != CSTR_EQUAL)
@@ -77,7 +99,8 @@ bool IsProcessRunning(const std::vector<PROCESSENTRY32W> &entries, const std::ws
 		DWORD length = static_cast<DWORD>(runningPath.size());
 		if (QueryFullProcessImageNameW(process.get(), 0, runningPath.data(), &length) &&
 		    CompareStringOrdinal(path.c_str(), -1, runningPath.data(), static_cast<int>(length), TRUE) ==
-			    CSTR_EQUAL)
+			    CSTR_EQUAL &&
+		    (arguments.empty() || HasArguments(process.get(), arguments)))
 			return true;
 	}
 	return false;
@@ -140,15 +163,6 @@ bool ReadExecutableShortcut(std::wstring &path, std::wstring &directory, std::ws
 	return true;
 }
 
-// Many apps ignore the "start minimized" request, so their windows are minimized after they appear.
-struct MinimizeWatch {
-	Handle process;
-	Handle job; // optional, covers child processes
-	DWORD processId = 0;
-	std::map<HWND, int> seen; // window -> tick when it was first seen
-	int ticks = 0;
-};
-
 struct ChildSearch {
 	DWORD processId;
 	bool found = false;
@@ -166,32 +180,80 @@ BOOL CALLBACK FindChildOfProcess(HWND child, LPARAM parameter)
 	return TRUE;
 }
 
-BOOL CALLBACK MinimizeAppWindow(HWND window, LPARAM parameter)
+// Whether this is a visible main window of the process, or of any process in the optional job.
+bool IsAppWindow(HWND window, DWORD processId, HANDLE job)
 {
-	auto &watch = *reinterpret_cast<MinimizeWatch *>(parameter);
 	if (!IsWindowVisible(window) || GetWindow(window, GW_OWNER) ||
 	    (GetWindowLongPtrW(window, GWL_EXSTYLE) & WS_EX_TOOLWINDOW))
-		return TRUE;
+		return false;
 
 	DWORD windowProcess = 0;
 	GetWindowThreadProcessId(window, &windowProcess);
-	bool belongs = windowProcess == watch.processId;
-	if (!belongs) {
-		// Windows draws the frame of Store (UWP) apps in a host process, with the app's own window inside it.
-		wchar_t className[64]{};
-		if (GetClassNameW(window, className, static_cast<int>(std::size(className))) &&
-		    wcscmp(className, L"ApplicationFrameWindow") == 0) {
-			ChildSearch search{watch.processId};
-			EnumChildWindows(window, FindChildOfProcess, reinterpret_cast<LPARAM>(&search));
-			belongs = search.found;
-		}
+	if (windowProcess == processId)
+		return true;
+
+	// Windows draws the frame of Store (UWP) apps in a host process, with the app's own window inside it.
+	wchar_t className[64]{};
+	if (GetClassNameW(window, className, static_cast<int>(std::size(className))) &&
+	    wcscmp(className, L"ApplicationFrameWindow") == 0) {
+		ChildSearch search{processId};
+		EnumChildWindows(window, FindChildOfProcess, reinterpret_cast<LPARAM>(&search));
+		if (search.found)
+			return true;
 	}
-	if (!belongs && watch.job) {
-		Handle owner(OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, windowProcess));
-		BOOL inJob = FALSE;
-		belongs = owner && IsProcessInJob(owner.get(), watch.job.get(), &inJob) && inJob;
+
+	if (!job)
+		return false;
+	Handle owner(OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, windowProcess));
+	BOOL inJob = FALSE;
+	return owner && IsProcessInJob(owner.get(), job, &inJob) && inJob;
+}
+
+struct CloseRequest {
+	DWORD processId;
+	HANDLE job;
+	bool sent = false;
+};
+
+BOOL CALLBACK CloseAppWindow(HWND window, LPARAM parameter)
+{
+	auto &request = *reinterpret_cast<CloseRequest *>(parameter);
+	if (IsAppWindow(window, request.processId, request.job) && PostMessageW(window, WM_CLOSE, 0, 0))
+		request.sent = true;
+	return TRUE;
+}
+
+// Asks the programs to close like a user would, so they can save, and gives them time to do it.
+void CloseGracefully(const std::vector<LaunchedProgram> &programs)
+{
+	std::vector<const LaunchedProgram *> closing;
+	for (const auto &program : programs) {
+		CloseRequest request{GetProcessId(program.process.get()), program.job.get()};
+		EnumWindows(CloseAppWindow, reinterpret_cast<LPARAM>(&request));
+		if (request.sent)
+			closing.push_back(&program);
 	}
-	if (!belongs)
+
+	const ULONGLONG deadline = GetTickCount64() + kCloseTimeoutMs;
+	while (GetTickCount64() < deadline &&
+	       std::any_of(closing.begin(), closing.end(),
+			   [](const LaunchedProgram *program) { return IsActive(*program); }))
+		Sleep(50);
+}
+
+// Many apps ignore the "start minimized" request, so their windows are minimized after they appear.
+struct MinimizeWatch {
+	Handle process;
+	Handle job; // optional, covers child processes
+	DWORD processId = 0;
+	std::map<HWND, int> seen; // window -> tick when it was first seen
+	int ticks = 0;
+};
+
+BOOL CALLBACK MinimizeAppWindow(HWND window, LPARAM parameter)
+{
+	auto &watch = *reinterpret_cast<MinimizeWatch *>(parameter);
+	if (!IsAppWindow(window, watch.processId, watch.job.get()))
 		return TRUE;
 
 	// Some apps restore their own window right after starting, so keep minimizing it for a few
@@ -245,6 +307,31 @@ Handle DuplicateForWatch(HANDLE handle)
 	return Handle();
 }
 
+// Lets Windows open the file. The result can't be closed by the plugin, only minimized.
+bool OpenWithShell(const Program &program, const std::wstring &path, const std::wstring &arguments,
+		   const std::wstring &directory, int show)
+{
+	ComApartment apartment;
+	SHELLEXECUTEINFOW execute{};
+	execute.cbSize = sizeof(execute);
+	execute.fMask = SEE_MASK_NOCLOSEPROCESS | SEE_MASK_FLAG_NO_UI;
+	execute.lpVerb = L"open";
+	execute.lpFile = path.c_str();
+	execute.lpParameters = arguments.empty() ? nullptr : arguments.c_str();
+	execute.lpDirectory = directory.c_str();
+	execute.nShow = show;
+	if (!ShellExecuteExW(&execute)) {
+		blog(LOG_WARNING, "[Autostarter] Could not open '%s' (error %lu)", program.executable.c_str(),
+		     GetLastError());
+		return false;
+	}
+
+	Handle process(execute.hProcess);
+	if (program.minimized && process)
+		MinimizeWhenShown(std::move(process), Handle(), GetProcessId(execute.hProcess));
+	return true;
+}
+
 bool LaunchProgram(const Program &program, const std::vector<PROCESSENTRY32W> &entries)
 {
 	if (program.path.empty() || program.executable.empty())
@@ -260,6 +347,8 @@ bool LaunchProgram(const Program &program, const std::vector<PROCESSENTRY32W> &e
 		using Microsoft::WRL::ComPtr;
 		ComPtr<IApplicationActivationManager> manager;
 		DWORD processId = 0;
+		FILETIME launchTime{};
+		GetSystemTimeAsFileTime(&launchTime);
 		HRESULT activated = CoCreateInstance(__uuidof(ApplicationActivationManager), nullptr,
 						     CLSCTX_LOCAL_SERVER, IID_PPV_ARGS(&manager));
 		if (SUCCEEDED(activated)) {
@@ -287,22 +376,15 @@ bool LaunchProgram(const Program &program, const std::vector<PROCESSENTRY32W> &e
 
 		// Activating a running app returns its existing process. Leave those alone, like other apps
 		// that were already open before OBS started.
-		FILETIME created{}, exited{}, kernel{}, user{}, now{};
-		GetSystemTimeAsFileTime(&now);
-		if (GetProcessTimes(process.get(), &created, &exited, &kernel, &user)) {
-			ULARGE_INTEGER start{}, current{};
-			start.LowPart = created.dwLowDateTime;
-			start.HighPart = created.dwHighDateTime;
-			current.LowPart = now.dwLowDateTime;
-			current.HighPart = now.dwHighDateTime;
-			if (current.QuadPart > start.QuadPart && current.QuadPart - start.QuadPart > 5ULL * 10000000ULL) {
-				blog(LOG_INFO, "[Autostarter] '%s' is already running", program.executable.c_str());
-				return true;
-			}
+		FILETIME created{}, exited{}, kernel{}, user{};
+		if (GetProcessTimes(process.get(), &created, &exited, &kernel, &user) &&
+		    CompareFileTime(&created, &launchTime) < 0) {
+			blog(LOG_INFO, "[Autostarter] '%s' is already running", program.executable.c_str());
+			return true;
 		}
 
 		launchedPrograms.push_back({std::move(process), Handle(), program.executable, L"shell:AppsFolder\\" + appId,
-					    program.autoclose});
+					    {}, program.autoclose});
 		if (program.minimized)
 			MinimizeWhenShown(DuplicateForWatch(launchedPrograms.back().process.get()), Handle(), processId);
 		return true;
@@ -317,33 +399,17 @@ bool LaunchProgram(const Program &program, const std::vector<PROCESSENTRY32W> &e
 	const bool executable = !fileName.contains('.') || fileName.endsWith(".exe", Qt::CaseInsensitive);
 	const bool executableShortcut = fileName.endsWith(".lnk", Qt::CaseInsensitive) &&
 					ReadExecutableShortcut(path, directory, arguments);
-	if (!executable && !executableShortcut) {
-		ComApartment apartment;
-		SHELLEXECUTEINFOW execute{};
-		execute.cbSize = sizeof(execute);
-		execute.fMask = SEE_MASK_NOCLOSEPROCESS | SEE_MASK_FLAG_NO_UI;
-		execute.lpVerb = L"open";
-		execute.lpFile = path.c_str();
-		execute.lpParameters = arguments.empty() ? nullptr : arguments.c_str();
-		execute.lpDirectory = directory.c_str();
-		execute.nShow = show;
-		if (ShellExecuteExW(&execute)) {
-			Handle process(execute.hProcess);
-			if (program.minimized && process)
-				MinimizeWhenShown(std::move(process), Handle(), GetProcessId(execute.hProcess));
-			return true;
-		}
-		blog(LOG_WARNING, "[Autostarter] Could not open '%s' (error %lu)", program.executable.c_str(),
-		     GetLastError());
-		return false;
-	}
+	if (!executable && !executableShortcut)
+		return OpenWithShell(program, path, arguments, directory, show);
 
 	const bool tracked = std::any_of(launchedPrograms.begin(), launchedPrograms.end(),
-					[&path](const LaunchedProgram &entry) {
+					[&path, &arguments](const LaunchedProgram &entry) {
 						return CompareStringOrdinal(path.c_str(), -1, entry.path.c_str(),
-									    -1, TRUE) == CSTR_EQUAL;
+									    -1, TRUE) == CSTR_EQUAL &&
+						       (arguments.empty() || arguments == entry.arguments);
 					});
-	if (tracked || IsProcessRunning(entries, path, QFileInfo(QString::fromStdWString(path)).fileName().toStdWString())) {
+	if (tracked || IsProcessRunning(entries, path, QFileInfo(QString::fromStdWString(path)).fileName().toStdWString(),
+					arguments)) {
 		blog(LOG_INFO, "[Autostarter] '%s' is already running", program.executable.c_str());
 		return true;
 	}
@@ -363,8 +429,12 @@ bool LaunchProgram(const Program &program, const std::vector<PROCESSENTRY32W> &e
 	PROCESS_INFORMATION info{};
 	if (!CreateProcessW(path.c_str(), commandLine.data(), nullptr, nullptr, FALSE, CREATE_SUSPENDED,
 			    nullptr, directory.c_str(), &startup, &info)) {
+		const DWORD error = GetLastError();
+		// Only the shell can show the administrator prompt.
+		if (error == ERROR_ELEVATION_REQUIRED)
+			return OpenWithShell(program, path, arguments, directory, show);
 		blog(LOG_WARNING, "[Autostarter] Could not launch '%s' (error %lu)",
-		     program.executable.c_str(), GetLastError());
+		     program.executable.c_str(), error);
 		return false;
 	}
 
@@ -376,7 +446,8 @@ bool LaunchProgram(const Program &program, const std::vector<PROCESSENTRY32W> &e
 		job.reset();
 	}
 
-	launchedPrograms.push_back({std::move(process), std::move(job), program.executable, path, program.autoclose});
+	launchedPrograms.push_back({std::move(process), std::move(job), program.executable, path, arguments,
+				    program.autoclose});
 	if (ResumeThread(thread.get()) == static_cast<DWORD>(-1)) {
 		blog(LOG_WARNING, "[Autostarter] Could not resume '%s' (error %lu)",
 		     program.executable.c_str(), GetLastError());
@@ -456,9 +527,14 @@ bool AutoStarter::QuitPrograms(bool automatic)
 	launchContext.reset();
 	minimizeContext.reset();
 	launchPending = false;
+	std::erase_if(launchedPrograms, [automatic](const LaunchedProgram &program) {
+		return (automatic && (!PluginConfig::Get().autoclose || !program.autoclose)) || !IsActive(program);
+	});
+	CloseGracefully(launchedPrograms);
+
 	bool success = true;
 	std::erase_if(launchedPrograms, [automatic, &success](const LaunchedProgram &program) {
-		if ((automatic && (!PluginConfig::Get().autoclose || !program.autoclose)) || !IsActive(program))
+		if (!IsActive(program))
 			return true;
 
 		const BOOL terminated = program.job ? TerminateJobObject(program.job.get(), 0)

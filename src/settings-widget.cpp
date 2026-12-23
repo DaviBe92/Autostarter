@@ -8,8 +8,6 @@
 #include <QFileIconProvider>
 #include <QFileInfo>
 #include <QLabel>
-#include <QDesktopServices>
-#include <QUrl>
 #include <QInputDialog>
 #include <QDialog>
 #include <QMessageBox>
@@ -26,7 +24,6 @@
 #include <shobjidl.h>
 #include <wrl/client.h>
 #include <QElapsedTimer>
-#include <QGuiApplication>
 #include <obs-module.h>
 #include <algorithm>
 #include <chrono>
@@ -480,6 +477,18 @@ void SettingsWidget::ShowSettings()
 	}
 }
 
+void SettingsWidget::Shutdown()
+{
+	if (settings_instance) {
+		settings_instance->exiting = true;
+		settings_instance->close(); // asks about unsaved changes
+		delete settings_instance;
+	}
+	// The scan thread must not outlive the plugin.
+	if (appScan.valid())
+		appScan.wait();
+}
+
 bool SettingsWidget::saveSettings()
 {
 	draft.enabled = enableCheckbox->isChecked();
@@ -533,7 +542,9 @@ void SettingsWidget::closeEvent(QCloseEvent *event)
 		box.setWindowTitle("Autostarter");
 		box.setText("You have unsaved changes.");
 		box.setInformativeText("Do you want to save them before closing?");
-		box.setStandardButtons(QMessageBox::Save | QMessageBox::Discard | QMessageBox::Cancel);
+		// OBS can't be stopped from exiting any more, so there is nothing to cancel then.
+		box.setStandardButtons(exiting ? QMessageBox::Save | QMessageBox::Discard
+					       : QMessageBox::Save | QMessageBox::Discard | QMessageBox::Cancel);
 		box.setDefaultButton(QMessageBox::Save);
 		const auto choice = box.exec();
 		if (choice == QMessageBox::Cancel || (choice == QMessageBox::Save && !saveSettings())) {

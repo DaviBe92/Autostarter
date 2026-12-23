@@ -77,3 +77,17 @@ begin
     Result := InstallPath;
 end;
 
+// Older OBS versions don't look in the folder this installer uses, and would lose their working copy
+function InitializeSetup(): Boolean;
+var
+  VersionMS, VersionLS: Cardinal;
+begin
+  Result := True;
+  if GetVersionNumbers(GetObsDir('') + '\bin\64bit\obs64.exe', VersionMS, VersionLS) and ((VersionMS shr 16) < 33) then
+  begin
+    SuppressibleMsgBox('This installer needs OBS Studio 33 or later. For OBS Studio 30 to 32, use the Windows ZIP without "-obs33" in its name.',
+      mbCriticalError, MB_OK, IDOK);
+    Result := False;
+  end;
+end;
+

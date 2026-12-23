@@ -82,6 +82,7 @@ public:
 
 private:
     friend class SettingsWidget;
+    friend struct ConfigTest;
     PluginConfig() = default;
     QString GetConfigPath();
     QJsonObject ToJson() const;

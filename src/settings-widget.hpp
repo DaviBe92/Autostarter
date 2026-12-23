@@ -62,6 +62,10 @@ public:
 	 * @brief Shows settings as a singleton widget.
 	 */
 	static void ShowSettings();
+	/**
+	 * @brief Closes the settings before OBS exits, asking about unsaved changes.
+	 */
+	static void Shutdown();
 
 private:
 	PluginConfig draft;
@@ -76,9 +80,6 @@ private:
 	QPushButton *launchButton;
 	QLabel *versionLabel;
 	QPushButton *quitButton;
-	QLabel *socialLabel;
-	QLabel *githubLink;
-	QLabel *discordLink;
 	QLabel *loadoutLabel;
 	QHBoxLayout *loadoutLayout;
 	QPushButton *addLoadoutButton;
@@ -102,6 +103,7 @@ private:
 	 */
 	QString snapshot() const;
 	QString savedSnapshot;
+	bool exiting = false;
 
 protected:
 	void closeEvent(QCloseEvent *event) override;

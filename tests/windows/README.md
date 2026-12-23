@@ -1,5 +1,13 @@
 # Windows tests
 
+## Settings test
+
+`tests/config-test.cpp` checks that every setting survives saving and loading. It is built with the plugin and runs in CI. To run it after a build:
+
+```powershell
+ctest --test-dir build_x64 -C RelWithDebInfo --output-on-failure
+```
+
 ## Automated end-to-end test
 
 `Test-Autostarter.ps1` installs the built plugin into OBS Studio, starts OBS with a temporary test loadout, closes OBS, and checks the results. Your own Autostarter settings are backed up first and restored afterwards.
@@ -29,6 +37,7 @@ The script exits with code 0 when every check passes. If you run `Package-Window
 | Arguments | A quoted argument with a space stays one argument, and plain arguments are passed through |
 | Paths | An app in a folder whose name has a space and a non-ASCII character starts with the right working directory |
 | Shortcuts | A `.lnk` resolves to its target, keeps its working directory, and user arguments follow the shortcut's own |
+| Same app twice | One program listed twice with different arguments starts twice |
 | Auto-close | Apps, and a child process one of them starts, are closed when OBS exits normally |
 | Per-app opt-out | An app with Auto-close unticked keeps running |
 | Log | The OBS log shows the module initialized and no launch failures |
@@ -47,3 +56,8 @@ These need the settings window, so they are not automated:
 8. **Quit Apps** during a pending delay cancels the remaining launches.
 9. With **Auto-close on OBS exit** ticked, the apps with Auto-close ticked (including a Store app) close when OBS exits. An app with Auto-close unticked stays open, and so does an app that was already running before OBS started.
 10. Running the installer a second time keeps your settings and does not duplicate the plugin. Uninstalling removes the plugin folder and leaves other plugins alone.
+11. Auto-close asks before it ends an app: type text in Notepad started by Autostarter, close OBS, and check that Notepad gets the chance to save or keep it.
+12. An app that needs administrator rights shows the Windows prompt and starts.
+13. Closing OBS with unsaved changes in the settings window asks **Save** or **Discard**.
+14. With invalid JSON in `config.json`, OBS starts with a Default loadout and `config.json.bad` holds the old content.
+15. The installer refuses to run when OBS 32 or older is installed, and leaves the existing plugin in place.
